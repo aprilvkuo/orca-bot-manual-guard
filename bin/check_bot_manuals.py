@@ -28,7 +28,7 @@ def section(text: str, heading: str) -> str:
 def check_docs(config: dict, bot_filter: str | None) -> list[str]:
     root = Path(config["root"]).expanduser()
     manual_name = config.get("manual_name", "BOT_MANUAL.md")
-    required = config.get("required_sections", [])
+    required = config.get("required_sections", ["## 1. 这份手册怎么用", "## 2. 文档树", "## 3. 快速检索", "## 4. 权威来源边界", "## 5. 运行时状态", "## 6. 维护与验证"])
     forbidden = config.get("forbidden_in_default_route", [])
     errors: list[str] = []
     for bot in config["bots"]:
@@ -47,7 +47,11 @@ def check_docs(config: dict, bot_filter: str | None) -> list[str]:
         for heading in required:
             if heading not in text:
                 errors.append(f"{name}: missing {heading}")
-        route = section(text, "## 2. 默认路由")
+        docs_index = root / str(bot.get("path", "")) / "docs" / "README.md"
+        if not docs_index.exists():
+            errors.append(f"{name}: missing docs/README.md")
+        route_path = root / str(bot.get("path", "")) / "docs" / "10-routing.md"
+        route = route_path.read_text(encoding="utf-8") if route_path.exists() else ""
         for term in forbidden:
             if term in route:
                 errors.append(f"{name}: forbidden default-route term: {term}")

@@ -23,6 +23,8 @@ class GuardTests(unittest.TestCase):
             "## 6. 验证与回滚\n\nA\n",
             encoding="utf-8",
         )
+        (bot / "docs").mkdir()
+        (bot / "docs" / "README.md").write_text("# docs\n", encoding="utf-8")
         config = root / "config.json"
         config.write_text(json.dumps({"root": str(root), "bots": [{"name": "example", "path": "example"}], "required_sections": ["## 1. 职责", "## 2. 默认路由", "## 3. 边界与纪律", "## 4. 配套文档", "## 5. 运行时状态", "## 6. 验证与回滚"]}), encoding="utf-8")
         return tmp, config

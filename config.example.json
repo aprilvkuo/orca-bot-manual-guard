@@ -2,12 +2,12 @@
   "root": "./bots",
   "manual_name": "BOT_MANUAL.md",
   "required_sections": [
-    "## 1. 职责",
-    "## 2. 默认路由",
-    "## 3. 边界与纪律",
-    "## 4. 配套文档",
+    "## 1. 这份手册怎么用",
+    "## 2. 文档树",
+    "## 3. 快速检索",
+    "## 4. 权威来源边界",
     "## 5. 运行时状态",
-    "## 6. 验证与回滚"
+    "## 6. 维护与验证"
   ],
   "forbidden_in_default_route": ["Claude Code", "DSH", "CodeBuddy"],
   "bots": [
