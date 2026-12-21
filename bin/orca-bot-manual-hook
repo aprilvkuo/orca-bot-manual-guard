@@ -1,3 +1,49 @@
 #!/bin/sh
 set -eu
-exec python3 "$(dirname "$0")/check_bot_manuals.py" "$@"
+
+# Run the existing manual guard first. If enabled in config, run the
+# read-only memory guard afterwards. Memory warnings are reported but do not
+# block. Memory errors return non-zero and stop the automation.
+python3 "$(dirname "$0")/check_bot_manuals.py" "$@"
+
+config=""
+bot=""
+previous=""
+for arg in "$@"; do
+    if [ "$previous" = "--config" ]; then
+        config="$arg"
+    elif [ "$previous" = "--bot" ]; then
+        bot="$arg"
+    elif [ "${arg#--config=}" != "$arg" ]; then
+        config="${arg#--config=}"
+    elif [ "${arg#--bot=}" != "$arg" ]; then
+        bot="${arg#--bot=}"
+    fi
+    previous="$arg"
+done
+
+if [ -z "$config" ]; then
+    exit 0
+fi
+
+memory_enabled=$(python3 - "$config" <<'PY'
+import json
+import sys
+try:
+    data = json.load(open(sys.argv[1], encoding="utf-8"))
+except Exception:
+    print("0")
+else:
+    print("1" if data.get("memory_check", False) else "0")
+PY
+)
+
+if [ "$memory_enabled" != "1" ]; then
+    exit 0
+fi
+
+if [ -n "$bot" ]; then
+    python3 "$(dirname "$0")/check_bot_memory.py" --config "$config" --bot "$bot" --strict
+else
+    python3 "$(dirname "$0")/check_bot_memory.py" --config "$config" --strict
+fi
