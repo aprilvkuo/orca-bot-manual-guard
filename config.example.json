@@ -6,6 +6,7 @@
   "advisory_pattern": "止损|回收|故障恢复|手册与记忆巡检",
   "advisory_ids": [],
   "all_bots": false,
+  "auto_onboard": false,
   "manual_name": "BOT_MANUAL.md",
   "required_sections": [
     "## 1. 这份手册怎么用",

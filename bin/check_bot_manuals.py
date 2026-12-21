@@ -67,6 +67,8 @@ def load_config(path: Path | None = None) -> dict:
             raise ValueError("expected absolute " + key)
     if type(data.get("all_bots", False)) is not bool:
         raise ValueError("invalid all_bots")
+    if type(data.get("auto_onboard", False)) is not bool:
+        raise ValueError("invalid auto_onboard")
     if "advisory_pattern" in data:
         if not _string(data["advisory_pattern"]):
             raise ValueError("invalid advisory pattern")
@@ -140,6 +142,21 @@ def selected_bots(config: dict, bot_filter: str | None = None) -> list[dict]:
         raise ValueError("unknown bot")
     if any(not (Path(config["root"]) / bot["path"]).is_dir() for bot in bots):
         raise ValueError("missing bot directory")
+    if config.get("auto_onboard"):
+        for bot in bots:
+            if "id" not in bot:
+                continue
+            home = Path(config["root"]) / bot["path"]
+            meta = home / "bot.json"
+            if home.is_symlink() or meta.is_symlink():
+                raise ValueError("linked identity")
+            local = json.loads(meta.read_text(encoding="utf-8"), object_pairs_hook=_unique_keys)
+            if (
+                not isinstance(local, dict)
+                or local.get("id") != bot["id"]
+                or local.get("name") != bot["name"]
+            ):
+                raise ValueError("pinned bot mismatch")
     return bots
 
 
@@ -272,7 +289,8 @@ def snapshots(config: dict, bots: list[dict], *, require_identity=False) -> tupl
     """Read each source once. Never include CLI payloads or raw exceptions in diagnostics."""
     rows = None
     if "orca_cli" in config:
-        command = [str(Path(config["orca_cli"]).expanduser()), "bot", "list", "--json"]
+        target = ["--environment", "local"] if config.get("auto_onboard") else []
+        command = [str(Path(config["orca_cli"]).expanduser()), "bot", "list", *target, "--json"]
         payload, error = _command(command, "Orca bot list", 20, payload=True)
         if error:
             return {}, [error]

@@ -66,7 +66,7 @@ def _prose(lines):
 def _reference_targets(match, source: Path, bot_dir: Path) -> list[Path]:
     """Markdown links use their source file. Inline paths also support Bot conventions."""
     inline, bracketed, destination = match.groups()
-    token = unquote(re.split(r"[?#]", (inline or bracketed or destination).strip(), 1)[0])
+    token = unquote(re.split(r"[?#]", (inline or bracketed or destination).strip(), maxsplit=1)[0])
     if not token or re.match(r"^(?:[a-zA-Z][\w+.-]*:|//|~|git@)", token):
         return []
     if any(ch in token for ch in "*{}[]$\x00"):

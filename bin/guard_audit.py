@@ -60,7 +60,8 @@ def newly_found(issues, previous):
 
 
 def coverage(config, config_file=None):
-    command = [str(Path(config["orca_cli"]).expanduser()), "automations", "list", "--json"]
+    target = ["--environment", "local"] if config.get("auto_onboard") else []
+    command = [str(Path(config["orca_cli"]).expanduser()), "automations", "list", *target, "--json"]
     payload = json.loads(
         subprocess.check_output(command, timeout=20, stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL)
     )
@@ -77,6 +78,11 @@ def coverage(config, config_file=None):
     stats = {"total": 0, "covered": 0, "enabled": 0, "advisory": 0}
     issues = []
     for row in rows:
+        if config.get("auto_onboard"):
+            from guard_onboard import local_job
+
+            if not local_job(row):
+                continue
         if not row.get("bot"):
             continue
         owner = owners.get(row["bot"]["botId"])
@@ -166,13 +172,28 @@ def audit(config, args):
     now = time.time()
     today = dt.date.fromtimestamp(now).isoformat()
     since = min(now - 86400, old.get("timestamp", now))
+    onboard = {}
+    if args.scheduled and config.get("auto_onboard"):
+        try:
+            from guard_onboard import reconcile
+
+            onboard = reconcile(args.config, apply=True)
+            config = load_config(args.config)
+        except Exception:
+            onboard = {"issues": [{"code": "onboarding-unavailable"}]}
     stats, issues = collect(config, args.config, since)
+    issues.extend(onboard.get("issues", []))
     runtime = old.get("runtime", {})
-    if args.strict or (args.scheduled and runtime.get("date") != today):
+    if args.strict or (
+        args.scheduled
+        and (runtime.get("date") != today or onboard.get("registered") or onboard.get("archived"))
+    ):
         runtime = dict(date=today, errors=check_runtime(config, None))
     issues.extend(dict(code="runtime", detail=e) for e in runtime.get("errors", []))
     new = newly_found(issues, old.get("findings", []))
     result = dict(timestamp=now, coverage=stats, runtime=runtime, findings=issues, new=new)
+    if onboard:
+        result["onboarding"] = onboard
     if args.scheduled:
         save(state, result)
         # Orca runs the reporting prompt only when the precheck exits 0.
@@ -205,6 +226,12 @@ def main():
     parser.add_argument("--task")
     parser.add_argument("--advisory", action="store_true")
     args = parser.parse_args()
+    if (
+        args.config
+        and args.config.expanduser().resolve()
+        == Path("~/.config/orca-bot-manual-guard/config.json").expanduser().resolve()
+    ):
+        args.config = None
     if args.prefix:
         if not (args.bot and args.task) or args.strict:
             parser.error("--prefix requires --bot and --task, without --strict")
