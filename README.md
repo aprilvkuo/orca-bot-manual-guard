@@ -36,6 +36,8 @@ bin/orca-bot-manual-hook --config /path/to/config.json && <existing-precheck>
 
 只做文档检查时不访问网络。`--strict` 可以额外启用配置文件里定义的运行态命令。
 
+注意：Orca 的显式 `Run now` 会绕过 automation precheck，这是 Orca 的运行语义。要验证这种手动运行，先单独执行 hook。
+
 ## 同步机器区块
 
 ```bash
