@@ -69,6 +69,25 @@ class GuardTests(unittest.TestCase):
         result = self.cli(script="check_bot_manuals.py")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
+    def test_scoped_reference_rules_are_validated_and_rechecked_in_hook(self):
+        import hashlib
+
+        line = "- 2020-02-03 Moved `memory/job.md`"
+        self.memory.write_text("# Memory\n" + line + "\n")
+        key = hashlib.sha256(line.encode()).hexdigest()
+        bot = self.data["bots"][0]
+        for links in (["bad"], {"wrong": {}}, {key: {"memory/job.md": "relative"}}):
+            bot["memory_links"] = links
+            self.assertEqual(self.cli().returncode, 2)
+        target = self.config.parent / "moved.md"
+        target.write_text("test")
+        bot["memory_links"] = {key: {"memory/job.md": str(target)}}
+        report = self.cli("--json")
+        self.assertEqual(report.returncode, 0)
+        self.assertNotIn("broken-local-reference", report.stdout)
+        target.unlink()
+        self.assertIn("broken-local-reference", self.cli("--json").stdout)
+
     def test_route_default_and_history_are_distinct(self):
         self.data["forbidden_in_default_route"] = ["optional-tool"]
         bot = self.data["bots"][0]

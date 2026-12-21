@@ -118,6 +118,7 @@ def collect(config, config_file, since):
                 base,
                 stale_days=config.get("memory_stale_days", 90),
                 manual_name=config.get("manual_name", "BOT_MANUAL.md"),
+                memory_links=bot.get("memory_links"),
             ):
                 path = Path(issue.path)
                 if path.is_absolute():

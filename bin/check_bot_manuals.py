@@ -96,6 +96,15 @@ def load_config(path: Path | None = None) -> dict:
             raise ValueError("invalid route settings")
         if not _strings(bot.get("forbidden_patterns", [])) or not _strings(bot.get("automation_agents", [])):
             raise ValueError("invalid route exclusions or agents")
+        links = bot.get("memory_links", {})
+        if not isinstance(links, dict):
+            raise ValueError("invalid memory links")
+        for digest, targets in links.items():
+            if not re.fullmatch("[0-9a-f]{64}", digest) or not isinstance(targets, dict) or not targets:
+                raise ValueError("invalid memory link scope")
+            for token, target in targets.items():
+                if not (_string(token) and _string(target) and Path(target).expanduser().is_absolute()):
+                    raise ValueError("expected absolute memory link target")
         checks = bot.get("audit_checks", [])
         if not isinstance(checks, list):
             raise ValueError("invalid source checks")

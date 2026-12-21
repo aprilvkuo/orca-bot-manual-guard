@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import argparse
 import datetime as dt
+import hashlib
 import json
 import re
 from collections import Counter
@@ -83,7 +84,9 @@ def _reference_targets(match, source: Path, bot_dir: Path) -> list[Path]:
     return [p for p in dict.fromkeys(c.resolve() for c in candidates) if p.is_relative_to(root)]
 
 
-def _check_references(bot: str, bot_dir: Path, manual_name: str, issues: list[Issue]) -> None:
+def _check_references(
+    bot: str, bot_dir: Path, manual_name: str, issues: list[Issue], memory_links=None
+) -> None:
     paths = [bot_dir / "MEMORY.md", bot_dir / manual_name]
     docs = bot_dir / "docs"
     if docs.is_dir():
@@ -93,11 +96,23 @@ def _check_references(bot: str, bot_dir: Path, manual_name: str, issues: list[Is
             continue
         seen = set()
         for line_no, line in _prose(source.read_text(encoding="utf-8").splitlines()):
+            links = {}
+            if memory_links and source == bot_dir / "MEMORY.md":
+                digest = hashlib.sha256(line.strip().encode("utf-8")).hexdigest()
+                links = memory_links.get(digest, {})
             for match in REFERENCE_RE.finditer(line):
-                targets = _reference_targets(match, source, bot_dir)
-                if not targets or tuple(targets) in seen:
+                explicit = links.get(match[1]) if match[1] is not None else None
+                if explicit is not None:
+                    target = Path(explicit).expanduser()
+                    if not target.is_absolute():
+                        raise _ScanError("记忆引用目标应为绝对路径")
+                    targets = [target]
+                else:
+                    targets = _reference_targets(match, source, bot_dir)
+                key = (line_no if explicit is not None else None, tuple(targets))
+                if not targets or key in seen:
                     continue
-                seen.add(tuple(targets))
+                seen.add(key)
                 existing = sum(p.exists() for p in targets)
                 if existing > 1:
                     issues.append(
@@ -223,6 +238,7 @@ def check_bot(
     now: Optional[dt.date] = None,
     stale_days: int = 90,
     manual_name: str = "BOT_MANUAL.md",
+    memory_links: Optional[dict[str, dict[str, str]]] = None,
 ) -> list[Issue]:
     """Inspect one Bot home without modifying any file."""
     try:
@@ -235,13 +251,15 @@ def check_bot(
         for source in (bot_dir, manual, bot_dir / "MEMORY.md", bot_dir / "docs", bot_dir / "memory"):
             if source.is_symlink():
                 raise _ScanError("拒绝扫描 symlink")
-        return _inspect(bot, bot_dir.resolve(), now or dt.date.today(), stale_days, manual_name)
+        return _inspect(bot, bot_dir.resolve(), now or dt.date.today(), stale_days, manual_name, memory_links)
     except (OSError, UnicodeError, RuntimeError, _ScanError) as exc:
         reason = str(exc) if isinstance(exc, _ScanError) else f"读取失败 ({type(exc).__name__})"
         return [_issue("error", "unreadable-document", bot, bot_dir, reason)]
 
 
-def _inspect(bot: str, bot_dir: Path, now: dt.date, stale_days: int, manual_name: str) -> list[Issue]:
+def _inspect(
+    bot: str, bot_dir: Path, now: dt.date, stale_days: int, manual_name: str, memory_links
+) -> list[Issue]:
     issues: list[Issue] = []
     memory_path = bot_dir / "MEMORY.md"
     if not memory_path.is_file():
@@ -332,7 +350,7 @@ def _inspect(bot: str, bot_dir: Path, now: dt.date, stale_days: int, manual_name
                 )
             previous_date = fact_date
     _check_manual_tree(bot, bot_dir, manual_name, issues)
-    _check_references(bot, bot_dir, manual_name, issues)
+    _check_references(bot, bot_dir, manual_name, issues, memory_links)
     _check_journal_duplicates(bot, bot_dir, issues)
     return issues
 
@@ -419,9 +437,20 @@ def main(argv=None) -> int:
         if stale_days < 0:
             raise _ScanError("复核天数不能为负数")
         manual_name = config.get("manual_name", "BOT_MANUAL.md")
+        trusted_links = {}
+        if not (args.path or args.root):
+            trusted_links = {b["name"]: b.get("memory_links") for b in config["bots"]}
         findings = []
         for name, path in targets:
-            findings.extend(check_bot(name, path, stale_days=stale_days, manual_name=manual_name))
+            findings.extend(
+                check_bot(
+                    name,
+                    path,
+                    stale_days=stale_days,
+                    manual_name=manual_name,
+                    memory_links=trusted_links.get(name),
+                )
+            )
     except Exception as exc:
         reason = str(exc) if isinstance(exc, _ScanError) else f"检查器执行失败 ({type(exc).__name__})"
         findings = [

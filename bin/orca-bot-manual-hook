@@ -22,6 +22,7 @@ def memory_report(config, bots, report):
             Path(config["root"]) / bot["path"],
             stale_days=config.get("memory_stale_days", 90),
             manual_name=config.get("manual_name", "BOT_MANUAL.md"),
+            memory_links=bot.get("memory_links"),
         )
         for issue in issues:
             finding = issue.as_dict()

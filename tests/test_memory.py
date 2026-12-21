@@ -1,4 +1,5 @@
 import datetime as dt
+import hashlib
 import json
 import subprocess
 import sys
@@ -261,6 +262,41 @@ class MemoryGuardTests(unittest.TestCase):
         settings["manual_name"] = "../example/manuals/guide.md"
         config.write_text(json.dumps(settings))
         self.assertNotEqual(self.cli("--config", config).returncode, 0)
+
+    def test_memory_links_match_only_one_fact_and_check_its_explicit_target(self):
+        fact = "- 2020-01-01 迁移事实 `memory/topic.md`"
+        digest = hashlib.sha256(fact.encode("utf-8")).hexdigest()
+        tmp, config = self.make_fixture(f"# Memory\n{fact}  \n- 2020-01-01 other `memory/topic.md`\n")
+        self.addCleanup(tmp.cleanup)
+        bot = config.parent / "example"
+        destination = config.parent / "external.md"
+        destination.write_bytes(b"\xff")
+        settings = json.loads(config.read_text())
+        settings["bots"][0]["memory_links"] = {digest: {"memory/topic.md": str(destination)}}
+        config.write_text(json.dumps(settings))
+        (bot / "bot.json").write_text(json.dumps(settings["bots"][0]))
+        (bot / "docs/README.md").write_text(fact)
+
+        def broken(*flags):
+            result = self.cli(*flags)
+            self.assertEqual(result.returncode, 0, result.stdout)
+            for private in (digest, "迁移事实", destination.name):
+                self.assertNotIn(private, result.stdout + result.stderr)
+            return [
+                (Path(x["path"]).name, x["line"])
+                for x in json.loads(result.stdout)["findings"]
+                if x["code"] == "broken-local-reference"
+            ]
+
+        self.assertEqual(broken("--config", config), [("MEMORY.md", 3), ("README.md", 1)])
+        for flags in (("--root", config.parent), ("--path", bot)):
+            self.assertIn(("MEMORY.md", 2), broken(*flags))
+        destination.unlink()
+        (bot / "memory").mkdir()
+        (bot / "memory/topic.md").touch()
+        self.assertEqual(broken("--config", config), [("MEMORY.md", 2)])
+        destination.mkdir()
+        self.assertEqual(broken("--config", config), [])
 
     def test_root_scan_ignores_internal_directories(self):
         tmp, config = self.make_fixture(f"# Memory\n\n- {dt.date.today()} 一条事实。\n")
