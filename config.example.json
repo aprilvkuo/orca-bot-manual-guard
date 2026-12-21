@@ -1,5 +1,11 @@
 {
   "root": "./bots",
+  "orca_cli": "orca",
+  "automation_hook": "~/.local/bin/orca-bot-manual-hook",
+  "audit_state": "~/.local/state/orca-bot-manual-guard/latest.json",
+  "advisory_pattern": "止损|回收|故障恢复|手册与记忆巡检",
+  "advisory_ids": [],
+  "all_bots": false,
   "manual_name": "BOT_MANUAL.md",
   "required_sections": [
     "## 1. 这份手册怎么用",
@@ -18,7 +24,9 @@
     {
       "name": "example",
       "path": "example",
-      "important": false
+      "important": false,
+      "automation_agents": ["codex"],
+      "audit_checks": []
     }
   ],
   "memory_check": true,

@@ -1,49 +1,114 @@
-#!/bin/sh
-set -eu
+#!/usr/bin/env python3
+"""Read-only precheck. Reserve exit 1 and stdout for the business command."""
 
-# Run the existing manual guard first. If enabled in config, run the
-# read-only memory guard afterwards. Memory warnings are reported but do not
-# block. Memory errors return non-zero and stop the automation.
-python3 "$(dirname "$0")/check_bot_manuals.py" "$@"
+from __future__ import annotations
 
-config=""
-bot=""
-previous=""
-for arg in "$@"; do
-    if [ "$previous" = "--config" ]; then
-        config="$arg"
-    elif [ "$previous" = "--bot" ]; then
-        bot="$arg"
-    elif [ "${arg#--config=}" != "$arg" ]; then
-        config="${arg#--config=}"
-    elif [ "${arg#--bot=}" != "$arg" ]; then
-        bot="${arg#--bot=}"
-    fi
-    previous="$arg"
-done
-
-if [ -z "$config" ]; then
-    exit 0
-fi
-
-memory_enabled=$(python3 - "$config" <<'PY'
+import argparse
 import json
 import sys
-try:
-    data = json.load(open(sys.argv[1], encoding="utf-8"))
-except Exception:
-    print("0")
-else:
-    print("1" if data.get("memory_check", False) else "0")
-PY
-)
+from pathlib import Path
 
-if [ "$memory_enabled" != "1" ]; then
-    exit 0
-fi
+from check_bot_manuals import check_docs, check_runtime, load_config, selected_bots
+from check_bot_memory import check_bot
 
-if [ -n "$bot" ]; then
-    python3 "$(dirname "$0")/check_bot_memory.py" --config "$config" --bot "$bot" --strict
-else
-    python3 "$(dirname "$0")/check_bot_memory.py" --config "$config" --strict
-fi
+
+def memory_report(config, bots, report):
+    report["enabled"] = config.get("memory_check", False)
+    if not report["enabled"]:
+        return
+    for bot in bots:
+        issues = check_bot(
+            bot["name"],
+            Path(config["root"]) / bot["path"],
+            stale_days=config.get("memory_stale_days", 90),
+            manual_name=config.get("manual_name", "BOT_MANUAL.md"),
+        )
+        for issue in issues:
+            finding = issue.as_dict()
+            finding.pop("message", None)  # May include private text from a record.
+            report["findings"].append(finding)
+            report["summary"]["errors" if issue.severity == "error" else "warnings"] += 1
+    report["checked"] = True
+
+
+def task_hints(config, bots, query):
+    from guard_tasks import find_matches
+
+    matches = []
+    for bot in bots:
+        hits = find_matches(Path(config["root"]) / bot["path"], query, limit=3)
+        for hit in hits:
+            matches.append(
+                {"bot": bot["name"], "item": hit["item"], "path": hit["path"], "line": hit["line"]}
+            )
+    return matches
+
+
+def empty_memory():
+    return {"enabled": None, "checked": False, "summary": {"errors": 0, "warnings": 0}, "findings": []}
+
+
+class HookParser(argparse.ArgumentParser):
+    def error(self, message):
+        # argparse includes raw option values, which can contain task descriptions.
+        if "--json" in sys.argv[1:]:
+            print(json.dumps({"ok": False, "errors": ["invalid arguments"], "memory": empty_memory()}))
+            self.exit(2)
+        super().error("invalid arguments; see --help")
+
+
+def main() -> int:
+    parser = HookParser(allow_abbrev=False, description=__doc__)
+    parser.add_argument("--config", type=Path)
+    parser.add_argument("--bot")
+    parser.add_argument("--task", metavar="TEXT", help="suggest relevant completed work; never blocks")
+    parser.add_argument("--strict", action="store_true", help="also verify configured runtime checks")
+    parser.add_argument(
+        "--advisory", action="store_true", help="report document and memory issues without blocking"
+    )
+    parser.add_argument("--json", action="store_true")
+    args = parser.parse_args()
+    memory = empty_memory()
+    errors = []
+    result = {"errors": errors, "memory": memory}
+    try:
+        config = load_config(args.config)
+        bots = selected_bots(config, args.bot)
+        errors.extend(check_docs(config, args.bot))
+        memory_report(config, bots, memory)
+        runtime = check_runtime(config, args.bot) if args.strict else []
+        errors.extend(runtime)
+        rc = 3 if runtime or (not args.advisory and (errors or memory["summary"]["errors"])) else 0
+        if args.task is not None:
+            try:
+                result["matches"] = task_hints(config, bots, args.task)
+            except Exception:
+                result["task_warning"] = "task-search-unavailable"
+    except Exception:
+        errors.append("checker-failure: check configuration, target and access")
+        rc = 2
+    if args.json:
+        ok = not errors and not memory["summary"]["errors"]
+        print(json.dumps({"ok": ok, **result}, ensure_ascii=False))
+    else:
+        for message in errors:
+            print("guard:", message, file=sys.stderr)
+        for item in memory["findings"]:
+            print("guard:", item["severity"], item["bot"], item["code"], file=sys.stderr)
+        if "task_warning" in result:
+            print("guard:", result["task_warning"], file=sys.stderr)
+        for hit in result.get("matches", []):
+            item = f"#{hit['item']}" if hit["item"] is not None else "memory"
+            place = f"{hit['path']}:{hit['line']}"
+            print(
+                "guard: possible match",
+                hit["bot"],
+                item,
+                place if place.isprintable() else "",
+                file=sys.stderr,
+            )
+    return rc
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

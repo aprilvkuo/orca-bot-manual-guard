@@ -1,53 +1,61 @@
 # Orca Bot Manual Guard
 
-一个无依赖的 Orca Bot 手册检查与 precheck hook。它把每个 Bot 的运行规则放在独立的 `BOT_MANUAL.md`，在任务启动前检查章节、路由禁用项和机器维护区块。
+给 Orca Bot 自动化加一个本地预检。手册索引、长期记忆和近期完成记录由同一套 Python 脚本检查。支持多个 Agent 共用一个 Bot 目录。只依赖 Python 3.9+ 标准库，独立于模型和编辑器。
 
-这个项目不是 Orca 官方插件。它是一个可以放入 Orca automation `--precheck` 的独立工具包。
+## 安装与边界
 
-## 特点
+将 `bin/` 中的六个文件放在同一目录，保持可执行权限。先备份同名文件。按 [配置示例](config.example.json) 创建自己的配置，默认位置为 `~/.config/orca-bot-manual-guard/config.json`。本地配置、检查报告和 Bot 资料请留在仓库外。只加载可信配置，严格模式会执行其中指定的本机程序。
 
-- Python 标准库，无第三方运行依赖
-- 配置驱动，支持多个 Bot 目录
-- 只读检查用户手册和 `MEMORY.md`，不修改 `SOUL.md`、`MEMORY.md`、`memory/` 或 `bot.json`
-- 可以在 Orca automation 启动前返回非零状态，阻止漂移的任务运行
-- 运行态区块只由显式 `update` 命令更新
-- 记忆检查报告日期顺序、重复事实、过期事实、失效本地引用和重复 Item 日志
-- 记忆警告只提示，结构错误才由 precheck 阻断
+- `root` 可以是绝对路径或相对配置文件的路径。`bots[].path` 相对根目录，`name` 使用 Orca 显示名。启用覆盖检查时设置 `orca_cli`，并确保 `bot.json` 中有对应的 `id`、`name` 和 `agent`。
+- 给每个 Bot 建立 `BOT_MANUAL.md` 和 `docs/README.md`。按 [统一模板](templates/BOT_MANUAL.md) 维护文档树。`SOUL.md` 管职责，`MEMORY.md` 存长期事实，`memory/` 存主题与日志。检查器不会改写上述文件。
+- `route_file` 默认 `docs/10-routing.md`，可以指定另一个权威文件。重要 Bot 设置 `important: true`，用 `required_patterns` 和 `forbidden_patterns` 列出必须匹配和禁止匹配的正则表达式。`forbidden_in_default_route` 是分句提示，复杂否定句仍需人工复核。
+- `automation_agents` 限定启用任务允许使用的 Agent，可与 Bot 默认值不同。`audit_checks` 可列出要核实的脚本或文档，例如 `[{"path":"scripts/run.py","pattern":"approved-alias"}]`。匹配文本只能提示配置漂移。
 
-## 配置
+## 运行前
 
-```bash
-cp config.example.json config.json
+```sh
+~/.local/bin/orca-bot-manual-hook --bot example --task 'Lunar v2 结果验收' --json
+~/.local/bin/check_bot_memory.py --root ~/.orca/bots --bot example --json
+~/.local/bin/guard_audit.py --prefix --bot example --task '完整的自动化名称'
 ```
 
-在 `config.json` 里填写手册根目录和 Bot 列表。`path` 是相对于 `root` 的目录名。
+将最后一行输出的完整前缀放在该任务的 precheck 最前面。有原命令时，使用 ` && ` 连接并保留原命令。配置路径参数 `--config` 要在生成前缀和巡检时保持一致。任务改名后重新生成。任务名会进入 Orca 的预检记录，请勿填入敏感内容。
 
-## 检查
+| 情形 | 行为 |
+|---|---|
+| 普通 Hook | 本地检查，成功返回 0。诊断发往 stderr，业务 stdout 保持独立 |
+| 配置、参数或目标错误 | 返回 2。拒绝缩写、未知 Bot 和空目标 |
+| 文档和记忆结构异常 | 返回 3。警告不阻断。用 `--json` 查看是否启用、实际检查状态和定位信息 |
+| 止损、回收、恢复 | 生成前缀时加 `--advisory`，同步设置 `advisory_ids` 或 `advisory_pattern`。前缀仅容忍检查器故障，后续业务条件及其退出码保留 |
+| 手动和事件触发 | Orca 的 Run now 绕过定时预检。手动先运行 Hook，事件与一次性触发以真实运行记录为准 |
 
-```bash
-python3 bin/check_bot_manuals.py --config config.json --strict
-python3 bin/check_bot_memory.py --config config.json --strict --json
+`memory_check: true` 时检查事实日期、顺序、重复日志、嵌套文档树和本地链接。超过 `memory_stale_days` 天只提示复核。跨 Bot 引用请写明确路径。查重从当前 Bot 的长期事实和最近 24 份完成日志中检索，每份最多 512 KiB。项目和版本标识要求匹配，并比较中文相邻字对。最多返回三条位置。核实产物、日期和验收结论后再决定是否重跑。相似度不会取消定时任务。
+
+## 完成后与定期巡检
+
+```sh
+~/.local/bin/guard_tasks.py --path ~/.orca/bots/example --since-hours 24
+~/.local/bin/guard_audit.py --json --strict
+~/.local/bin/update_bot_manuals.py --check --strict
 ```
 
-## 接入 Orca automation
+`guard_audit.py` 默认只读。它按 Bot ID 核对自动化的预检前缀、所属 Bot、提醒策略和 Agent，同时检查近期配置与脚本改动是否有对应说明。`all_bots: true` 还报告未配置的任务所属 Bot。覆盖检查只验证前缀，业务逻辑需另测。完成记录只有日期精度，文件时间和 Item 引用是复核线索。
 
-把以下命令作为现有 precheck 的第一步。原 precheck 返回码仍然保留。
+建议创建一条每 15 分钟运行的 Orca 自动化。为它生成提醒模式前缀，再用 ` && ` 连接 `~/.local/bin/guard_audit.py --scheduled`。要求报告 Agent 只读新增问题。设置足够的 precheck 超时，并避免同一份状态文件并发运行。
 
-```text
-bin/orca-bot-manual-hook --config /path/to/config.json --bot <bot-name> && <existing-precheck>
+- `--scheduled` 首次和每日首次核对运行态。每轮复核近 24 小时变动，中断超过一天时回溯至上次巡检。原子写入权限为 0600 的 `audit_state`，只保存检查定位、计数与状态。
+- 有新问题时输出分类摘要并返回 0 以唤醒报告 Agent。无新增返回 1，Orca 显示 `skipped_precheck`。巡检自身异常时以 `audit-unavailable` 单独报告。首次上线可在终端先跑一次并审阅初始报告。
+- 新增自动化缺预检时会提示，不会擅自改写。完成后把产物、版本和验证证据写回 Item，变更流程时更新对应主题文件与手册导航。
+
+## 同步与验证
+
+`--strict` 会比较 Orca 清单、本地身份与手册运行态，执行可选 `strict_commands` 及各 Bot 的 `health_command`。命令使用 argv 数组，别名探针超时 65 秒，要求退出 0 并返回包含 `{"ok":true}` 和 `health_expect` 中各字段的 JSON。别名可见性无法证明真实推理或故障切换。
+
+显式执行 `update_bot_manuals.py --strict` 会在校验成功后同步运行态区块，逐文件原子写入。省略 `--strict` 时只核对结构和身份，探针标为未执行。内容复核日期由维护者填写。旧 Hook 的 `--update` 已移除。回滚时恢复同一版本的整套脚本、配置、手册和原预检。
+
+```sh
+python3 -m unittest discover -s tests -v
 ```
-
-只做文档和记忆检查时不访问网络。`memory_check: true` 时，Hook 会执行只读记忆检查。警告不会阻断任务，格式错误或缺失文件会返回非零。`--strict` 可以额外启用配置文件里定义的运行态命令。
-
-注意：Orca 的显式 `Run now` 会绕过 automation precheck，这是 Orca 的运行语义。要验证这种手动运行，先单独执行 hook。
-
-## 同步机器区块
-
-```bash
-python3 bin/update_bot_manuals.py --config config.json
-```
-
-同步脚本只改写 `bot-manual:runtime` 标记之间的内容和更新时间。
 
 ## 许可证
 
